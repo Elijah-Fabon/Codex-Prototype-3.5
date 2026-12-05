@@ -21,6 +21,19 @@ public class MovementSystem : MonoBehaviour
     [SerializeField] float apexGravityScale = 0.5f; // lower = floatier
     [SerializeField] float whipZoomDuration = 0.2f;
     [SerializeField] float depthEaseRate = 10f; // how quickly landing on a platform eases the player to its depth; higher = snappier
+    [SerializeField] float stepHeight = 0.3f;   // the tallest step the player walks straight up without jumping
+
+    [Header("Edges (top-down)")]
+    [SerializeField] bool stayOnGroundInTopDown = true; // can't walk or dash off an edge in top-down (the sidescroller can fall)
+    [SerializeField] float maxDropHeight = 0.5f;        // a drop smaller than this isn't an edge (steps down, curbs, slopes)
+    [SerializeField] LayerMask groundMask = ~0;         // what counts as ground for the edge check; set it to your ground layers
+
+    [Header("Ledge jumps (top-down, between linked platforms)")]
+    [SerializeField] bool ledgeJumps = true;
+    [SerializeField] float ledgeJumpSpeed = 8f;    // how fast the player crosses the gap
+    [SerializeField] float ledgeJumpMinTime = 0.35f; // even a short hop takes at least this long
+    [SerializeField] float ledgeJumpArc = 1.2f;    // how high the jump arcs above the straight line
+    [SerializeField] float ledgeJumpAngle = 60f;   // how far off the direction held a linked platform can be and still be jumped to
 
     Vector3 planeOrigin;
     Vector3 sideForward = Vector3.forward; // direction the camera looks = locked depth axis
@@ -31,6 +44,14 @@ public class MovementSystem : MonoBehaviour
     Vector3 dashDirection;
 
     bool grounded;
+    float nextEdgeLog;
+
+    // Ledge jump: crossing a gap to a linked platform
+    bool ledgeJumping;
+    Vector3 jumpStart;
+    Vector3 jumpEnd;
+    float jumpTime;
+    float jumpDuration;
     float coyoteTimer;
     float jumpBufferTimer;
 
@@ -65,7 +86,11 @@ public class MovementSystem : MonoBehaviour
     Collider lastGroundCollider;
     PlatformSystem lastGroundPlatform;
 
-    void Awake() => cc = GetComponent<CharacterController>();
+    void Awake()
+    {
+        cc = GetComponent<CharacterController>();
+        ApplyStepHeight();
+    }
 
     // Start is called once before the first execution of Update after the MonoBehaviour is created
     void Start()
@@ -84,6 +109,13 @@ public class MovementSystem : MonoBehaviour
         {
             UpdateGrapple();
             if (grapple != Grapple.Zoom) LockToSidescrollerPlane();
+            return;
+        }
+
+        // A ledge jump carries the player across; nothing else moves them meanwhile
+        if (ledgeJumping)
+        {
+            UpdateLedgeJump();
             return;
         }
 
@@ -198,8 +230,33 @@ public class MovementSystem : MonoBehaviour
 
     void ApplyMovement(Vector3 horizontal)
     {
+        // Top-down: no walking or dashing off an edge. In the air (a jump or a launch) the player
+        // moves freely, and the sidescroller can fall.
+        if (stayOnGroundInTopDown && !SidescrollerMode && grounded && !launched)
+            horizontal = KeepOnGround(horizontal);
+
         Vector3 velocity = horizontal + Vector3.up * verticalVelocity;
-        cc.Move(velocity * Time.deltaTime);
+        Vector3 displacement = velocity * Time.deltaTime;
+
+        // Subdivide fast movement to improve stair climbing.
+        const float maxStepDistance = 0.1f;
+
+        float horizontalDistance = new Vector2(
+            displacement.x,
+            displacement.z
+        ).magnitude;
+
+        int steps = Mathf.Max(
+            1,
+            Mathf.CeilToInt(horizontalDistance / maxStepDistance)
+        );
+
+        CollisionFlags flags = CollisionFlags.None;
+
+        for (int i = 0; i < steps; i++)
+        {
+            flags |= cc.Move(displacement / steps);
+        }
 
         // Cache right after the main Move; isGrounded only reflects the last Move call
         grounded = cc.isGrounded;
@@ -207,6 +264,20 @@ public class MovementSystem : MonoBehaviour
         // Bonk your head: stop rising
         if ((cc.collisionFlags & CollisionFlags.Above) != 0 && verticalVelocity > 0f)
             verticalVelocity = 0f;
+    }
+
+    // So it can be tweaked in the inspector while playing
+    void OnValidate()
+    {
+        if (cc != null) ApplyStepHeight();
+    }
+
+    // The CharacterController does the stepping; this sets how tall a step it climbs. It only
+    // steps while on the ground, and Unity won't allow more than the controller's height plus
+    // twice its radius.
+    void ApplyStepHeight()
+    {
+        cc.stepOffset = Mathf.Clamp(stepHeight, 0f, cc.height + cc.radius * 2f);
     }
 
     // Face movement direction (not while dashing)
@@ -242,6 +313,7 @@ public class MovementSystem : MonoBehaviour
 
         verticalVelocity = 0f;
         launched = false;
+        ledgeJumping = false;
         grapple = Grapple.None;
         dashTimer = 0f;
         if (SidescrollerMode) planeOrigin = transform.position; // keep the plane lock from pulling you back
@@ -281,6 +353,100 @@ public class MovementSystem : MonoBehaviour
         float planeDepth = Vector3.Dot(planeOrigin, sideForward);
         float next = Mathf.Lerp(planeDepth, target, 1f - Mathf.Exp(-depthEaseRate * Time.deltaTime));
         planeOrigin += sideForward * (next - planeDepth);
+    }
+
+    // A step that would leave the ground is dropped. If only part of it would, the rest is kept, so
+    // the player slides along the edge instead of sticking to it.
+    Vector3 KeepOnGround(Vector3 horizontal)
+    {
+        float dt = Time.deltaTime;
+
+        // At the edge, heading for a linked platform: jump to it instead of stopping or sliding
+        if (TryStartLedgeJump(horizontal)) return Vector3.zero;
+
+        Vector3 x = new Vector3(horizontal.x, 0f, 0f);
+        Vector3 z = new Vector3(0f, 0f, horizontal.z);
+
+        bool xOk = Mathf.Abs(x.x) > 0.0001f && HasGroundAhead(x * dt);
+        bool zOk = Mathf.Abs(z.z) > 0.0001f && HasGroundAhead(z * dt);
+
+        if (xOk && zOk) return horizontal;
+        if (xOk) return x;
+        if (zOk) return z;
+
+        return Vector3.zero;
+    }
+
+    // Called when the player is pushing against an edge. If they are standing on a platform that is
+    // linked to one in that direction, close enough, they jump to it (no button needed).
+    bool TryStartLedgeJump(Vector3 horizontal)
+    {
+        if (!ledgeJumps || !grounded || lastGroundPlatform == null || horizontal.sqrMagnitude < 1f) return false;
+
+        Vector3 feet = new Vector3(cc.bounds.center.x, cc.bounds.min.y, cc.bounds.center.z);
+
+        if (!lastGroundPlatform.TryGetJumpTarget(feet, horizontal.normalized, cc.radius, ledgeJumpAngle, out Vector3 landing))
+            return false;
+
+        // The landing spot is where the feet go; the player's pivot is a little above them
+        jumpStart = transform.position;
+        jumpEnd = landing + (transform.position - feet) + Vector3.up * 0.02f;
+
+        Vector3 flat = jumpEnd - jumpStart;
+        flat.y = 0f;
+
+        jumpDuration = Mathf.Max(ledgeJumpMinTime, flat.magnitude / Mathf.Max(0.1f, ledgeJumpSpeed));
+        jumpTime = 0f;
+        ledgeJumping = true;
+
+        verticalVelocity = 0f;
+        dashTimer = 0f;
+        grounded = false;
+
+        if (flat.sqrMagnitude > 0.0001f) transform.rotation = Quaternion.LookRotation(flat);
+
+        Debug.Log($"Ledge jump to a linked platform ({flat.magnitude:0.0} away)");
+        return true;
+    }
+
+    // A straight line from take-off to landing with an arc on top, highest in the middle
+    void UpdateLedgeJump()
+    {
+        // The sidescroller has no ledge jumps
+        if (SidescrollerMode) { ledgeJumping = false; return; }
+
+        jumpTime += Time.deltaTime;
+        float t = Mathf.Clamp01(jumpTime / jumpDuration);
+
+        Vector3 target = Vector3.Lerp(jumpStart, jumpEnd, t);
+        target.y += ledgeJumpArc * 4f * t * (1f - t);
+
+        cc.Move(target - transform.position);
+        grounded = cc.isGrounded;
+
+        // Done, or stuck on something for too long: gravity takes over from here
+        if (t >= 1f || jumpTime > jumpDuration + 0.5f)
+        {
+            ledgeJumping = false;
+            verticalVelocity = 0f;
+        }
+    }
+
+    // Is there ground under the front of the body after this step? Looks down from just above step
+    // height, so a step up still counts, and only a drop bigger than maxDropHeight is an edge.
+    bool HasGroundAhead(Vector3 step)
+    {
+        Bounds body = cc.bounds;
+        Vector3 dir = step.normalized;
+
+        // The leading edge of the body after the step, a little past the capsule so the ray
+        // doesn't start inside it
+        Vector3 point = body.center + step + dir * (cc.radius + 0.05f);
+        float above = stepHeight + 0.1f;
+        point.y = body.min.y + above;
+
+        return Physics.Raycast(point, Vector3.down, above + maxDropHeight, groundMask,
+                               QueryTriggerInteraction.Ignore);
     }
 
     // ---------------------------------------------------------------- pillar jump

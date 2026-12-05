@@ -17,3 +17,4 @@ MonoBehaviour:
   cooldown: 0.3
   prefab: {fileID: 8060721704614572980, guid: ac3b9c48d16de68459817d8765dd16c5, type: 3}
   speed: 25
+  startingDecades: 2

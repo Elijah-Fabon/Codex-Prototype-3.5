@@ -5,8 +5,6 @@ using UnityEngine;
 public class RosaryTrailSystem : MonoBehaviour
 {
     [Header("Beads")]
-    [SerializeField, Min(1)] int startingBeads = 24;
-    [SerializeField, Min(1)] int maximumBeads = 53;
     [SerializeField, Min(0.1f)] float beadSpacing = 0.65f;
     [SerializeField, Min(0.01f)] float beadSize = 0.12f;
     [SerializeField, Min(0.01f)] float beadReturnInterval = 0.7f;
@@ -26,18 +24,18 @@ public class RosaryTrailSystem : MonoBehaviour
     readonly List<Vector3> trail = new();
     readonly List<GameObject> beadVisuals = new();
 
-    int beads;
     bool laying;
     bool detonating;
     Vector3 lastBeadPosition;
-    float nextBeadReturn;
+    EquipSystem equip;
+    RosaryItem Rosary => equip != null ? equip.Rosary : null; // the rosary being used: it keeps the beads
 
     public bool IsLaying => laying;
-    public int BeadCount => beads;
+    public int BeadCount => Rosary != null ? Rosary.Beads : 0;
 
     void Awake()
     {
-        beads = Mathf.Clamp(startingBeads, 0, maximumBeads);
+        equip = GetComponent<EquipSystem>();
     }
 
     // Start is called once before the first execution of Update after the MonoBehaviour is created
@@ -49,16 +47,13 @@ public class RosaryTrailSystem : MonoBehaviour
     // Update is called once per frame
     void Update()
     {
-        if (beads < maximumBeads && Time.time >= nextBeadReturn)
-        {
-            beads++;
-            nextBeadReturn = Time.time + beadReturnInterval;
-        }
+        // Beads come back over time
+        if (Rosary != null) Rosary.TickRegen(beadReturnInterval);
     }
 
     public bool BeginTrail()
     {
-        if (laying || detonating || beads <= 0 ||
+        if (laying || detonating || Rosary == null || Rosary.Beads <= 0 ||
             PerspectiveShiftSystem.IsTransitioning)
             return false;
 
@@ -115,7 +110,7 @@ public class RosaryTrailSystem : MonoBehaviour
         trail.Clear();
         beadVisuals.Clear();
 
-        nextBeadReturn = Time.time + beadReturnInterval;
+        if (Rosary != null) Rosary.DelayRegen(beadReturnInterval);
         detonating = true;
 
         StartCoroutine(DetonateTrail(points, visuals, count, radius));
@@ -123,7 +118,7 @@ public class RosaryTrailSystem : MonoBehaviour
 
     void PlaceBead(Vector3 position)
     {
-        if (beads <= 0)
+        if (Rosary == null || Rosary.Beads <= 0)
         {
             ReleaseTrail();
             return;
@@ -146,8 +141,8 @@ public class RosaryTrailSystem : MonoBehaviour
         trail.Add(position);
         lastBeadPosition = transform.position;
 
-        beads--;
-        nextBeadReturn = Time.time + beadReturnInterval;
+        Rosary.SpendBead();
+        Rosary.DelayRegen(beadReturnInterval);
 
         if (beadModel != null)
         {

@@ -25,7 +25,13 @@ public class EnemyAISystem : MonoBehaviour
 
     [Header("Knockback")]
     [SerializeField] float knockbackForce = 10f;
-    [SerializeField] float staggerTime = 0.3f;
+    [SerializeField] float staggerTime = 0.5f;
+    [SerializeField] float crossStaggerTime = 5.0f;
+
+    [Header("Sign of the Cross")]
+    [SerializeField] float crossRange = 15f;         // only demons this close to the player are affected (and only in the player's room)
+    [SerializeField] bool crossNeedsView = true;     // ...and only if the demon is on screen
+    [SerializeField] float crossViewMargin = 0.05f;  // a little past the screen edge still counts (a fraction of the screen)
 
     [Header("Hiding (a door's demon lock reads IsHiding)")]
     [SerializeField] bool hiding;                    // starts hidden: invisible, wanders, never attacks, until revealed
@@ -43,6 +49,7 @@ public class EnemyAISystem : MonoBehaviour
     State state = State.Idle;
     float stateTimer;
     bool attackStruck;
+    float currentStaggerTime; // how long the current stagger lasts (it depends on what caused it)
 
     HideMode hideMode = HideMode.Pause;
     float hideModeTimer;
@@ -50,6 +57,7 @@ public class EnemyAISystem : MonoBehaviour
     Vector3 wanderTarget;
     Renderer[] renderers;
     DungeonRoom room;
+    Camera viewCamera;
 
     bool sidescroller;
     Vector3 sideForward = Vector3.forward;
@@ -83,12 +91,14 @@ public class EnemyAISystem : MonoBehaviour
         OnPerspectiveChanged(PerspectiveShiftSystem.CurrentSidescroller,
                              PerspectiveShiftSystem.CurrentViewForward);
         health.Damaged += OnDamaged;
+        CodeInputSystem.CodeMatched += OnCodeMatched;
     }
 
     void OnDisable()
     {
         PerspectiveShiftSystem.PerspectiveChanged -= OnPerspectiveChanged;
         health.Damaged -= OnDamaged;
+        CodeInputSystem.CodeMatched -= OnCodeMatched;
     }
 
     void OnPerspectiveChanged(bool sidescrollerMode, Vector3 viewForward)
@@ -102,6 +112,13 @@ public class EnemyAISystem : MonoBehaviour
         state = next;
         stateTimer = 0f;
         attackStruck = false;
+    }
+
+    // Staggers the enemy for the given time: it stops, and only knockback moves it
+    public void Stagger(float duration)
+    {
+        currentStaggerTime = duration;
+        SetState(State.Stagger);
     }
 
     // Hide again, or reveal (the door shows up when it is revealed). Revealing goes straight to chasing.
@@ -161,7 +178,7 @@ public class EnemyAISystem : MonoBehaviour
         if (away.sqrMagnitude < 0.001f) away = -transform.forward;
 
         motor.AddKnockback(away.normalized * knockbackForce);
-        SetState(State.Stagger);
+        Stagger(staggerTime);
     }
 
     // Update is called once per frame
@@ -208,13 +225,50 @@ public class EnemyAISystem : MonoBehaviour
 
             case State.Stagger:
                 motor.Stop(); // only knockback moves us
-                if (stateTimer >= staggerTime && !motor.IsKnockedBack) SetState(State.Chase);
+                if (stateTimer >= currentStaggerTime && !motor.IsKnockedBack) SetState(State.Chase);
                 break;
 
             case State.Hide:
                 UpdateHide(toTarget, dist);
                 break;
         }
+    }
+
+    // Called on every enemy when an input code is entered. What the enemy does goes here, by the
+    // code's name (the Name field of the code in the CodeInputSystem list).
+    void OnCodeMatched(string codeName)
+    {
+        switch (codeName)
+        {
+            // case "Example": SetHiding(false); break;
+            case "SignOfTheCross":
+                if (!InCrossReach()) break;
+                Reveal();
+                Stagger(crossStaggerTime);
+                break;
+        }
+    }
+
+    // The Sign of the Cross only reaches a demon the player could actually see: in the player's room, close
+    // enough, and on screen
+    bool InCrossReach()
+    {
+        // Another room (rooms sit side by side in space, and slide around)
+        if (room != null && DungeonRoom.Current != null && room != DungeonRoom.Current) return false;
+
+        if (target == null || GetToTarget().magnitude > crossRange) return false;
+
+        if (!crossNeedsView) return true;
+
+        if (viewCamera == null) viewCamera = Camera.main;
+        if (viewCamera == null) return true; // nothing to check against
+
+        Vector3 view = viewCamera.WorldToViewportPoint(transform.position + Vector3.up * aimHeight);
+        float margin = crossViewMargin;
+
+        return view.z > 0f
+            && view.x > -margin && view.x < 1f + margin
+            && view.y > -margin && view.y < 1f + margin;
     }
 
     // ---------------------------------------------------------------- hiding

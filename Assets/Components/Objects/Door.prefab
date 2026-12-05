@@ -126,9 +126,13 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Door
   destinationDoor: {fileID: 0}
+  lockType: 0
+  switches: []
+  demon: {fileID: 0}
+  lockedVisual: {fileID: 0}
   fade: {fileID: 0}
   fadeOutTime: 0.4
-  holdTime: 0.15
+  holdTime: 0.7
   fadeInTime: 0.4
   sidescrollerDepth: 100
   arrivalDistance: 3

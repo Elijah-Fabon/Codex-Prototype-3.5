@@ -15,6 +15,9 @@ public class EquipSystem : MonoBehaviour
 
     RosaryTrailSystem rosaryTrail;
     EquipSlot? activeRosarySlot;
+    RosaryItem rosary; // the player's rosary. It keeps the beads.
+    // Keys: picked up like anything else, spent by key locks (doors and chests)
+    int keys;
 
     public event Action SlotsChanged;
 
@@ -22,6 +25,8 @@ public class EquipSystem : MonoBehaviour
     public PerspectiveShiftSystem Perspective => perspective;
     public Transform Muzzle => muzzle;
     public Transform User => transform;
+    public RosaryItem Rosary => rosary;
+    public int Keys => keys;
 
     void Awake()
     {
@@ -29,6 +34,8 @@ public class EquipSystem : MonoBehaviour
 
         if (rosaryTrail == null)
             rosaryTrail = gameObject.AddComponent<RosaryTrailSystem>();
+
+        FindRosary(); // starts fresh each time the game starts
     }
 
     // Start is called once before the first execution of Update after the MonoBehaviour is created
@@ -106,6 +113,7 @@ public class EquipSystem : MonoBehaviour
         }
 
         slots[i] = item;
+        FindRosary();
         SlotsChanged?.Invoke();
     }
 
@@ -114,7 +122,69 @@ public class EquipSystem : MonoBehaviour
     {
         if (item == null || owned.Contains(item)) return;
         owned.Add(item);
+        FindRosary();
         SlotsChanged?.Invoke();
+    }
+
+    // Collecting. Each returns false if the rosary can't use it right now, so the pickup stays where it is.
+    public bool CollectBead() => rosary != null && rosary.TryAddBead();
+    public bool CollectBigBead() => rosary != null && rosary.TryAddBigBead();
+    public bool CollectDecade() => rosary != null && rosary.TryAddDecade();
+
+    public bool TryUseKey()
+    {
+        if (keys <= 0) return false;
+
+        keys--;
+        return true;
+    }
+
+    // One way in for every kind of pickup, used by world pickups and chests alike. Returns false if
+    // the player can't take it right now (the pickup stays where it is, the chest stays closed).
+    // amount is for beads (as many as fit; it counts if at least one did) and keys.
+    public bool Collect(PickupKind kind, int amount = 1)
+    {
+        amount = Mathf.Max(1, amount);
+
+        switch (kind)
+        {
+            case PickupKind.Bead:
+                {
+                    int given = 0;
+                    for (int i = 0; i < amount; i++)
+                    {
+                        if (!CollectBead()) break;
+                        given++;
+                    }
+                    return given > 0;
+                }
+
+            case PickupKind.BigBead: return CollectBigBead();
+            case PickupKind.Decade: return CollectDecade();
+
+            case PickupKind.Key:
+                keys += amount;
+                return true;
+
+            default: return false;
+        }
+    }
+
+    // The rosary is whichever one is equipped, or else owned. One that is new to the player starts
+    // fresh (3 beads, no decades).
+    void FindRosary()
+    {
+        RosaryItem found = null;
+
+        foreach (EquipItem item in slots)
+            if (found == null && item is RosaryItem equipped) found = equipped;
+
+        foreach (EquipItem item in owned)
+            if (found == null && item is RosaryItem ownedRosary) found = ownedRosary;
+
+        if (found != null && found != rosary) found.ResetBeads();
+
+        rosary = found;
     }
 
     public void BeginRosaryTrail()

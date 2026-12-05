@@ -16,6 +16,9 @@ public class Door : MonoBehaviour
     [SerializeField] Switch[] switches;        // singleSwitch uses the first one; multiSwitch needs all of them on
     [SerializeField] EnemyAISystem demon;      // demon: the door is hidden (and locked) while the demon is hiding
     [SerializeField] GameObject lockedVisual;  // optional: shown while the door is locked (not while it is hidden)
+    [SerializeField] Color lockedColor = new Color(0.4f, 0.25f, 0.12f, 1f); // the door's colour while locked: brown
+    [SerializeField] Color openColor = Color.black;                         // and while it isn't
+    [SerializeField] float keyReach = 0.3f;     // top-down, a locked door is solid: touching it within this distance uses a key
 
     [Header("Fade")]
     [SerializeField] CanvasGroup fade;        // full-screen black Image with a CanvasGroup (alpha 0)
@@ -31,6 +34,7 @@ public class Door : MonoBehaviour
     [Header("References (auto-found if empty)")]
     [SerializeField] MovementSystem player;
     [SerializeField] InputTrackerSystem input;
+    [SerializeField] EquipSystem equip;        // where the keys are
 
     [SerializeField] string playerTag = "Player";
 
@@ -39,6 +43,9 @@ public class Door : MonoBehaviour
     static readonly List<Door> all = new List<Door>();
 
     BoxCollider box;
+    bool triggerActive = true;
+    CharacterController playerBody;
+    Renderer doorRenderer; // the door's own mesh, tinted by the lock
     Vector3 originalSize;
 
     enum LockType {none, singleSwitch, multiSwitch, key, demon}
@@ -102,6 +109,8 @@ public class Door : MonoBehaviour
         originalSize = box.size;
         room = GetComponentInParent<DungeonRoom>();
 
+        doorRenderer = GetComponent<Renderer>();
+
         if (blockedVisual != null) blockedVisual.SetActive(destinationDoor == null);
         // A lock with nothing to check is left open rather than locking the door forever
         if ((lockType == LockType.singleSwitch || lockType == LockType.multiSwitch) &&
@@ -132,6 +141,10 @@ public class Door : MonoBehaviour
 
         if (input == null || player == null) return;
 
+        // Top-down, a locked door is solid, so walking into it isn't a trigger event: touching it with a key uses the key
+        if (!sidescroller && box.enabled && !box.isTrigger && !EquipMenu.IsOpen && PlayerTouching())
+            TryUseKey();
+
         // Track the held state every frame (even while blocked) so holding up
         // through a fade or menu doesn't count as a new press
         bool upHeld = input.Move.y > upThreshold;
@@ -140,8 +153,9 @@ public class Door : MonoBehaviour
 
         if (!sidescroller || !upPressed) return;
         if (!playerInside || !player.Grounded) return;
-        if (!CanStart() || EquipMenu.IsOpen) return;
-        if (!IsBestCandidate()) return;
+        if (EquipMenu.IsOpen || !IsBestCandidate()) return;
+        TryUseKey(); // a key lock is opened by pressing up with a key
+        if (!CanStart()) return;
 
         StartCoroutine(Transition());
     }
@@ -179,6 +193,7 @@ public class Door : MonoBehaviour
     void OnPerspectiveChanged(bool sidescrollerMode, Vector3 viewForward)
     {
         sidescroller = sidescrollerMode;
+        UpdateCollider();
 
         if (!sidescrollerMode)
         {
@@ -267,6 +282,32 @@ public class Door : MonoBehaviour
             && !IsLocked;
     }
 
+    // Top-down, a locked door is a solid wall: the player can't walk through it. Everywhere else (unlocked, or
+    // in the sidescroller, where the trigger is stretched deep and a solid box would trap the player) it is
+    // a trigger. A solid collider sends no trigger events, so Update uses PlayerTouching for the key.
+    void UpdateCollider()
+    {
+        if (box == null) return;
+
+        box.isTrigger = !(triggerActive && IsLocked && !sidescroller);
+    }
+
+    // The player is at the door (within keyReach of its box)
+    bool PlayerTouching()
+    {
+        if (playerBody == null)
+        {
+            if (player == null) return false;
+            playerBody = player.GetComponent<CharacterController>();
+            if (playerBody == null) return false;
+        }
+
+        Bounds reach = box.bounds;
+        reach.Expand(keyReach * 2f); // the reach, on every side
+
+        return reach.Intersects(playerBody.bounds);
+    }
+
     // Keeps what the door shows in step with its lock (and the lock of the door it leads to)
     void RefreshLock()
     {
@@ -279,10 +320,35 @@ public class Door : MonoBehaviour
         hiddenShown = hidden;
 
         if (lockedVisual != null) lockedVisual.SetActive(locked && !hidden);
+        if (doorRenderer != null) FirewallWall.Tint(doorRenderer, locked ? lockedColor : openColor);
+        UpdateCollider();
 
         // Hiding and revealing is done with the room's visibility, which also covers walls and the
         // top-down door exception
         if (room != null) room.RefreshVisibility();
+    }
+
+    // A key lock on either end of this doorway is opened by spending one key (one key opens both ends).
+    // Does nothing without a key, or while another kind of lock (switches...) still holds the doorway.
+    void TryUseKey()
+    {
+        if (IsTransitioning || PerspectiveShiftSystem.IsTransitioning || DungeonMapSystem.IsEditing) return;
+        if (destinationDoor == this) return;
+
+        Door other = destinationDoor;
+        bool thisNeedsKey = lockType == LockType.key && !keyUnlocked;
+        bool otherNeedsKey = other != null && other.lockType == LockType.key && !other.keyUnlocked;
+        if (!thisNeedsKey && !otherNeedsKey) return;
+
+        // A key wouldn't open it, so don't spend one
+        if (!thisNeedsKey && OwnLocked) return;
+        if (other != null && !otherNeedsKey && other.OwnLocked) return;
+
+        if (equip == null) equip = FindFirstObjectByType<EquipSystem>();
+        if (equip == null || !equip.TryUseKey()) return;
+
+        if (thisNeedsKey) Unlock();
+        if (otherNeedsKey) other.Unlock();
     }
 
     IEnumerator Transition()

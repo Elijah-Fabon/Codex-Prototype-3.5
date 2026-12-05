@@ -24,6 +24,14 @@ public class PlatformSystem : MonoBehaviour
     [SerializeField] Material pillarMaterial;   // optional; the default primitive material is used if empty
     [SerializeField] Color pillarColor = new Color(0.55f, 0.5f, 0.45f, 1f);
 
+    // Platforms can be linked. In top-down, walking off the edge of a platform toward a linked one
+    // jumps the player across to it, with no button needed.
+    [Header("Links (top-down ledge jumps)")]
+    [SerializeField] PlatformSystem[] links;        // platforms the player can jump to from here (and back: links work both ways)
+    [SerializeField] float maxJumpDistance = 4f;    // the widest gap between edges that is still jumped
+    [SerializeField] float maxJumpUp = 1.5f;        // how much higher the other platform's top can be
+    [SerializeField] float maxJumpDown = 4f;        // how much lower it can be
+
     BoxCollider box;
     Vector3 originalSize;
 
@@ -33,6 +41,9 @@ public class PlatformSystem : MonoBehaviour
 
     Vector3 restLocalPosition;
     float rise;       // how far above the resting spot it is right now
+    float floatRise;  // and how far a pool's water is holding it up, on top of that
+
+    readonly List<PlatformSystem> linkedFrom = new List<PlatformSystem>(); // platforms that link to this one
 
     // Raise settings, for the pillar to read
     public float RaiseHeight => raiseHeight;
@@ -60,13 +71,21 @@ public class PlatformSystem : MonoBehaviour
             if (p != null) player = p.GetComponent<CharacterController>();
         }
 
-        if (raisable)
-        {
-            // A collider that moves needs a kinematic body
-            if (!TryGetComponent(out Rigidbody rb)) rb = gameObject.AddComponent<Rigidbody>();
-            rb.isKinematic = true;
-            rb.useGravity = false;
-        }
+        // A link works both ways, so each platform remembers who links to it
+        if (links != null)
+            foreach (PlatformSystem other in links)
+                if (other != null && other != this && !other.linkedFrom.Contains(this))
+                    other.linkedFrom.Add(this);
+
+        if (raisable) EnsureBody();
+    }
+
+    // A collider that moves needs a kinematic body
+    void EnsureBody()
+    {
+        if (!TryGetComponent(out Rigidbody rb)) rb = gameObject.AddComponent<Rigidbody>();
+        rb.isKinematic = true;
+        rb.useGravity = false;
     }
 
     // Start is called once before the first execution of Update after the MonoBehaviour is created
@@ -146,6 +165,73 @@ public class PlatformSystem : MonoBehaviour
         player.Move(oldViewForward * depth);
     }
 
+    void OnDestroy()
+    {
+        if (links == null) return;
+
+        foreach (PlatformSystem other in links)
+            if (other != null) other.linkedFrom.Remove(this);
+    }
+
+    IEnumerable<PlatformSystem> Neighbours()
+    {
+        if (links != null)
+            foreach (PlatformSystem other in links)
+                if (other != null) yield return other;
+
+        foreach (PlatformSystem other in linkedFrom)
+            if (other != null) yield return other;
+    }
+
+    // Where to land if the player (feet at `feet`, heading along `direction`) jumps to a linked
+    // platform. False if none is close enough, in about that direction, and not too far up or down.
+    public bool TryGetJumpTarget(Vector3 feet, Vector3 direction, float playerRadius, float maxAngle, out Vector3 landing)
+    {
+        landing = default;
+        bool found = false;
+        float bestScore = float.MaxValue;
+
+        Vector3 heading = new Vector3(direction.x, 0f, direction.z).normalized;
+
+        foreach (PlatformSystem other in Neighbours())
+        {
+            if (!other.active || !other.isActiveAndEnabled || other.box == null || !other.box.enabled) continue;
+
+            Bounds b = other.box.bounds;
+
+            // Not too far up or down from where the player's feet are
+            float rise = b.max.y - feet.y;
+            if (rise > maxJumpUp || rise < -maxJumpDown) continue;
+
+            // The nearest point of its edge, and how far away that is
+            Vector3 flatFeet = new Vector3(feet.x, b.center.y, feet.z);
+            Vector3 edge = b.ClosestPoint(flatFeet);
+            Vector3 toEdge = new Vector3(edge.x - feet.x, 0f, edge.z - feet.z);
+            float gap = toEdge.magnitude;
+            if (gap > maxJumpDistance) continue;
+
+            // Heading toward it
+            Vector3 toward = gap > 0.05f ? toEdge / gap : heading;
+            float angle = Vector3.Angle(heading, toward);
+            if (angle > maxAngle) continue;
+
+            float score = angle + gap * 5f;
+            if (score >= bestScore) continue;
+
+            // Land well inside its top, so the whole body is on it
+            float inset = playerRadius + 0.1f;
+            float halfX = Mathf.Max(0f, b.extents.x - inset);
+            float halfZ = Mathf.Max(0f, b.extents.z - inset);
+            Vector3 point = new Bounds(b.center, new Vector3(halfX * 2f, 0f, halfZ * 2f)).ClosestPoint(flatFeet);
+
+            landing = new Vector3(point.x, b.max.y, point.z);
+            bestScore = score;
+            found = true;
+        }
+
+        return found;
+    }
+
     // Switched off by the dungeon map while the player is in another room
     public void SetColliderActive(bool value)
     {
@@ -201,8 +287,28 @@ public class PlatformSystem : MonoBehaviour
         bool carrying = carryPlayer && delta > 0f && PlayerOnTop(); // decided before it moves
 
         rise = newRise;
-        transform.position = RestWorldPosition() + Vector3.up * rise;
+        transform.position = RestWorldPosition() + Vector3.up * (rise + floatRise);
         Physics.SyncTransforms(); // so the player's next move sees the platform where it is now
+
+        if (carrying) player.Move(Vector3.up * delta);
+    }
+
+    // A pool holds the platform at this height (world), so it floats on the water. Only its height
+    // changes. It adds to the pillar's raise rather than replacing it, and when the water rises,
+    // whoever is standing on it goes up with it.
+    public void SetFloatHeight(float worldY, bool carryPlayer = true)
+    {
+        EnsureBody();
+
+        float newFloat = worldY - RestWorldPosition().y - rise;
+        float delta = newFloat - floatRise;
+        if (Mathf.Abs(delta) < 0.0001f) return;
+
+        bool carrying = carryPlayer && delta > 0f && PlayerOnTop(); // decided before it moves
+
+        floatRise = newFloat;
+        transform.position = RestWorldPosition() + Vector3.up * (rise + floatRise);
+        Physics.SyncTransforms();
 
         if (carrying) player.Move(Vector3.up * delta);
     }
@@ -273,6 +379,15 @@ public class PlatformSystem : MonoBehaviour
 
     void OnDrawGizmosSelected()
     {
+        // A line to every platform this one is linked to (for ledge jumps)
+        if (links != null)
+        {
+            Gizmos.color = new Color(0.3f, 0.8f, 1f, 1f);
+
+            foreach (PlatformSystem other in links)
+                if (other != null) Gizmos.DrawLine(transform.position, other.transform.position);
+        }
+
         if (!raisable) return;
 
         Vector3 rest = Application.isPlaying ? RestWorldPosition() : transform.position;

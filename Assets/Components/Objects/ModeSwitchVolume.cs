@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 // A trigger zone that switches the game mode when the player is fully inside it, and gives the
@@ -23,7 +24,17 @@ public class ModeSwitchVolume : MonoBehaviour
 
     // How many zones currently hold the player, so walking from one zone straight into
     // another doesn't drop them back to top-down in between
-    static int zonesHoldingPlayer;
+    // Also runs when domain reload is off, so a new play session never inherits old holders
+    static readonly HashSet<ModeSwitchVolume> holders = new HashSet<ModeSwitchVolume>();
+
+    // Also runs when domain reload is off, so a new play session never inherits old holders
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    static void ResetStatics() => holders.Clear();
+
+    static int ZonesHoldingPlayer
+    {
+        get { holders.RemoveWhere(z => z == null); return holders.Count; }
+    }
 
     static readonly Vector3[] Axes =
     {
@@ -124,8 +135,8 @@ public class ModeSwitchVolume : MonoBehaviour
 
     void OnPlayerEntered()
     {
+        holders.Add(this);
         if (perspective == null) return;
-        zonesHoldingPlayer++;
 
         // The fez is off limits in here; rotation is up to the developer
         perspective.SetToggleLock(true);
@@ -141,8 +152,8 @@ public class ModeSwitchVolume : MonoBehaviour
     // Leaving gives the fez back. The mode stays however the zone left it.
     void OnPlayerLeft()
     {
+        holders.Remove(this);
         if (perspective == null) return;
-        zonesHoldingPlayer = Mathf.Max(0, zonesHoldingPlayer - 1);
 
         // Hand this visit's locks over to the exit, which finishes once the player is on the ground
         pendingReleases++;
@@ -162,7 +173,7 @@ public class ModeSwitchVolume : MonoBehaviour
         pendingRotationReleases = 0;
 
         // Back to top-down, unless the player is inside another zone by now
-        if (zonesHoldingPlayer == 0 && perspective.IsSidescroller)
+        if (ZonesHoldingPlayer == 0 && perspective.IsSidescroller)
             perspective.SetPerspective(false);
     }
 }

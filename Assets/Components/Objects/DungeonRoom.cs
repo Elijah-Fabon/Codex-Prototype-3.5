@@ -30,6 +30,8 @@ public static class FaceExtensions
 
 public class DungeonRoom : MonoBehaviour
 {
+    public enum WallRender { Auto, AlwaysShow, AlwaysHide }
+
     [Header("Doors (by face in the room's UNROTATED layout, leave empty if there is none)")]
     [SerializeField] Door north;
     [SerializeField] Door east;
@@ -41,6 +43,12 @@ public class DungeonRoom : MonoBehaviour
     [SerializeField] Transform wallEast;
     [SerializeField] Transform wallSouth;
     [SerializeField] Transform wallWest;
+
+    [Header("Wall render overrides (by face in the UNROTATED layout; Auto = cull by camera mode)")]
+    [SerializeField] WallRender wallNorthRender;
+    [SerializeField] WallRender wallEastRender;
+    [SerializeField] WallRender wallSouthRender;
+    [SerializeField] WallRender wallWestRender;
 
     [Header("Ceiling")]
     [SerializeField] Transform ceiling;
@@ -225,6 +233,15 @@ public class DungeonRoom : MonoBehaviour
             Face world = ((Face)i).Rotate(rotation);
             bool show = roomVisible && (shown & (1 << (int)world)) != 0;
 
+            if (topDown)
+            {
+                switch (GetWallOverride((Face)i))
+                {
+                    case WallRender.AlwaysShow: show = roomVisible; break;
+                    case WallRender.AlwaysHide: show = false; break;
+                }
+            }
+
             foreach (Renderer r in wall.GetComponentsInChildren<Renderer>(true))
                 r.forceRenderingOff = !show;
         }
@@ -265,6 +282,17 @@ public class DungeonRoom : MonoBehaviour
             case Face.East: return wallEast;
             case Face.South: return wallSouth;
             default: return wallWest;
+        }
+    }
+
+    WallRender GetWallOverride(Face localFace)
+    {
+        switch (localFace)
+        {
+            case Face.North: return wallNorthRender;
+            case Face.East: return wallEastRender;
+            case Face.South: return wallSouthRender;
+            default: return wallWestRender;
         }
     }
 

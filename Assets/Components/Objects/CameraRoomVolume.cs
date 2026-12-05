@@ -116,7 +116,13 @@ public class CameraRoomVolume : MonoBehaviour
 
     void OnPlayerEntered()
     {
-        if (perspective == null) return;
+        Debug.Log($"Camera room entered: {name}");
+
+        if (perspective == null)
+        {
+            Debug.LogWarning($"Camera room {name}: no PerspectiveShiftSystem found, so the camera won't change");
+            return;
+        }
 
         // Built fresh each visit, so changes made in the inspector while playing are picked up
         cameraOverride = new PerspectiveShiftSystem.CameraOverride
@@ -134,6 +140,8 @@ public class CameraRoomVolume : MonoBehaviour
 
     void OnPlayerLeft()
     {
+        Debug.Log($"Camera room left: {name}");
+
         if (perspective != null && cameraOverride != null)
             perspective.RemoveCameraOverride(cameraOverride);
 

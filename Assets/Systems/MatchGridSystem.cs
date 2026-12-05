@@ -22,26 +22,26 @@ public class MatchGridSystem : MonoBehaviour
     }
 
     [Header("Grid")]
-    [SerializeField] MatchBlock blockPrefab;
-    [SerializeField] int columns = 4;
-    [SerializeField] int rows = 4;
-    [SerializeField] Vector2 cellSize = new Vector2(1.2f, 1.2f); // distance between block centers
+    [SerializeField] protected MatchBlock blockPrefab;
+    [SerializeField] protected int columns = 4;
+    [SerializeField] protected int rows = 4;
+    [SerializeField] protected Vector2 cellSize = new Vector2(1.2f, 1.2f); // distance between block centers
     [SerializeField] bool generateOnStart = true;
 
     [Header("Rules")]
     [SerializeField] int minChain = 3;
 
     [Header("Per-block options")]
-    [SerializeField] CellOverride[] overrides;
+    [SerializeField] protected CellOverride[] overrides;
 
     [Header("Targeting")]
-    [SerializeField] float triggerDepth = 2f; // thickness of the volume the player's targeting detects
+    [SerializeField] protected float triggerDepth = 2f; // thickness of the volume the player's targeting detects
 
     [Header("Events")]
     [SerializeField] UnityEvent<int> onChainBroken; // passes the length of the chain
 
     [Header("Editor")]
-    [SerializeField] bool showPreview = true; // draws the grid in the Scene view while editing (not in play mode)
+    [SerializeField] protected bool showPreview = true; // draws the grid in the Scene view while editing (not in play mode)
 
     [Header("Grid Explosions")]
     [SerializeField] float delayPerBlock = 0.12f; // time between chain blocks breaking, first to last
@@ -69,7 +69,7 @@ public class MatchGridSystem : MonoBehaviour
     public bool IsChaining => chain.Count > 0;
     public int MinChain => minChain;
 
-    void Awake() => triggerBox = GetComponent<BoxCollider>();
+    protected virtual void Awake() => triggerBox = GetComponent<BoxCollider>();
 
     // Start is called once before the first execution of Update after the MonoBehaviour is created
     void Start()
@@ -175,15 +175,16 @@ public class MatchGridSystem : MonoBehaviour
         blocks = null;
     }
 
-    void FitTrigger()
+    protected virtual void FitTrigger()
     {
         if (triggerBox == null) triggerBox = GetComponent<BoxCollider>();
         triggerBox.isTrigger = true;
-        triggerBox.center = Vector3.zero;
+        // Centered on the cells (this is the origin for a grid, but not for a layout that isn't centered)
+        triggerBox.center = (CellToLocal(Vector2Int.zero) + CellToLocal(new Vector2Int(columns - 1, rows - 1))) * 0.5f;
         triggerBox.size = new Vector3(columns * cellSize.x, rows * cellSize.y, triggerDepth);
     }
 
-    Vector3 CellToLocal(Vector2Int c)
+    protected virtual Vector3 CellToLocal(Vector2Int c)
         => new Vector3((c.x - (columns - 1) / 2f) * cellSize.x, (c.y - (rows - 1) / 2f) * cellSize.y, 0f);
 
     CellOverride GetOverride(Vector2Int c)
@@ -196,7 +197,7 @@ public class MatchGridSystem : MonoBehaviour
     bool InBounds(Vector2Int c) => c.x >= 0 && c.y >= 0 && c.x < columns && c.y < rows;
 
     // The block at a cell, or null if there is none (empty cell, or it's been broken)
-    MatchBlock BlockAt(Vector2Int c)
+    protected virtual MatchBlock BlockAt(Vector2Int c)
     {
         if (blocks == null || !InBounds(c)) return null;
 
@@ -224,7 +225,7 @@ public class MatchGridSystem : MonoBehaviour
         }
     }
 
-    public Vector3 ClosestPoint(Vector3 point)
+    public virtual Vector3 ClosestPoint(Vector3 point)
         => (triggerBox != null ? triggerBox.bounds : new Bounds(transform.position, Vector3.zero)).ClosestPoint(point);
 
     // The player locked on: put the cursor on the block nearest to them
@@ -518,7 +519,7 @@ public class MatchGridSystem : MonoBehaviour
     // ---------------------------------------------------------------- editor preview
 
     // Keeps the trigger volume matching the grid while editing, not only after Generate runs
-    void OnValidate()
+    protected virtual void OnValidate()
     {
         columns = Mathf.Max(1, columns);
         rows = Mathf.Max(1, rows);
