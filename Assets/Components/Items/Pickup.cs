@@ -1,6 +1,6 @@
 using UnityEngine;
 
-public enum PickupKind { Bead, BigBead, Decade, Key }
+public enum PickupKind { Bead, BigBead, Decade, Key, Equip }
 
 // A rosary collectible, picked up by touching it:
 //   Bead    - a single bead. Ten of them plus a big bead make a decade.
@@ -10,7 +10,7 @@ public enum PickupKind { Bead, BigBead, Decade, Key }
 // one. A pickup the rosary can't use right now (every decade is already collected, or it is already
 // holding a full set of beads / a big bead) stays where it is.
 // It bobs up and down and turns. Beads (single and big) tumble on two axes, a decade just spins on one.
-public class Pickup : MonoBehaviour
+public class Pickup : MonoBehaviour, IInteractable
 {
     [SerializeField] PickupKind kind;
     [SerializeField] GameObject model;          // shown in place of the placeholder sphere
@@ -23,6 +23,12 @@ public class Pickup : MonoBehaviour
     [SerializeField] float spinSpeed = 60f;     // degrees per second around the vertical axis
     [SerializeField] float tumbleSpeed = 35f;   // degrees per second around the second axis (beads only)
 
+    [Header("Behaviour")]
+    [SerializeField] bool interactable;         // needs the interact button and a yes/no, instead of being collected by touch
+    [SerializeField] bool animate = true;       // bob and turn (the Motion settings below)
+    [SerializeField] string label;              // what the pop-up says it is: "Pick up <label>?" (empty = made from the kind)
+    [SerializeField] EquipItem equipItem;       // Equip kind only: the item it gives
+
     Transform visual;   // everything you see; it moves so the touch area on this object stays put
     float bobPhase;     // so a row of pickups doesn't bob in step
     float spinAngle;
@@ -33,12 +39,17 @@ public class Pickup : MonoBehaviour
     EquipSystem equip;
     CharacterController playerBody;
     DungeonRoom room;
+    InteractZone zone;  // interactable only: what the interact button finds
 
     void Awake()
     {
+        if (kind == PickupKind.Equip && equipItem == null)
+            Debug.LogWarning($"{name}: the kind is Equip but no equip item is assigned.", this);
+
         BuildVisual();
 
         room = GetComponentInParent<DungeonRoom>();
+        if (interactable) SetUpInteraction();
 
         bobPhase = Random.value * Mathf.PI * 2f;
         spinAngle = Random.value * 360f;
@@ -57,7 +68,10 @@ public class Pickup : MonoBehaviour
         // Frozen during a rotation or mode switch, like everything else
         if (PerspectiveShiftSystem.IsTransitioning || Door.IsTransitioning) return;
 
-        TryCollect();
+        if (interactable) UpdateInteraction();
+        else TryCollect();
+
+        if (!animate) return;
 
         float dt = Time.deltaTime;
 
@@ -68,7 +82,7 @@ public class Pickup : MonoBehaviour
         // Turn: beads (single and big) tumble on two axes, a decade only spins
         spinAngle += spinSpeed * dt;
 
-        if (kind == PickupKind.Decade || kind == PickupKind.Key)
+        if (kind == PickupKind.Decade || kind == PickupKind.Key || kind == PickupKind.Equip)
         {
             visual.localRotation = Quaternion.Euler(0f, spinAngle, 0f);
         }
@@ -104,6 +118,11 @@ public class Pickup : MonoBehaviour
             shape = GameObject.CreatePrimitive(PrimitiveType.Cube);
             shape.transform.localScale = new Vector3(0.25f, 0.55f, 0.08f);
         }
+        else if (kind == PickupKind.Equip)
+        {
+            shape = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            shape.transform.localScale = Vector3.one * 0.5f;
+        }
         else
         {
             float size = kind == PickupKind.Bead ? 0.25f
@@ -129,13 +148,98 @@ public class Pickup : MonoBehaviour
         // Only the room the player is in (in the sidescroller, rooms behind it line up with it)
         if (room != null && room != DungeonRoom.Current) return;
 
+        if (!PlayerInReach()) return;
+
+        TryTake();
+    }
+
+    // Interactable: a trigger box the interact button can find (the same InteractZone the chests use)
+    void SetUpInteraction()
+    {
+        BoxCollider box = GetComponent<BoxCollider>();
+        if (box == null)
+        {
+            box = gameObject.AddComponent<BoxCollider>();
+            box.size = Vector3.one * pickupRadius * 2f;
+        }
+        box.isTrigger = true;
+
+        zone = GetComponent<InteractZone>();
+        if (zone == null) zone = gameObject.AddComponent<InteractZone>(); // it finds this Pickup as its IInteractable
+    }
+
+    // Interactable: while the player is in reach a bubble shows over them, and the interact button asks yes/no
+    void UpdateInteraction()
+    {
+        bool here = !collected && (room == null || room == DungeonRoom.Current);
+
+        // The zone is what the interact button looks for, so it only works in the player's room
+        if (zone != null) zone.SetColliderActive(here);
+
+        if (here && PlayerInReach())
+            PickupPrompt.Get().ShowBubble();
+    }
+
+    // Called by the InteractZone when the player presses interact next to it
+    public void Interact()
+    {
+        if (!interactable || collected) return;
+        if (room != null && room != DungeonRoom.Current) return;
+
+        PickupPrompt.Get().Ask(this);
+    }
+
+    // Hands it over to the player. False if they can't take it right now (the pickup stays where it is).
+    public bool TryTake()
+    {
+        if (collected || !FindEquip()) return false;
+        if (!equip.Collect(kind, amount, equipItem)) return false;
+
+        collected = true;
+        Destroy(gameObject);
+        return true;
+    }
+
+    // What the pop-up asks: "Pick up a Key?"
+    public string Question
+    {
+        get
+        {
+            if (!string.IsNullOrEmpty(label)) return $"Pick up {label}?";
+
+            if (kind == PickupKind.Equip)
+            {
+                string itemName = equipItem == null ? "item"
+                                : string.IsNullOrEmpty(equipItem.displayName) ? equipItem.name
+                                : equipItem.displayName;
+                return $"Pick up the {itemName}?";
+            }
+
+            string what = kind == PickupKind.BigBead ? "Big Bead" : kind.ToString();
+            return amount > 1 ? $"Pick up {amount} {what}s?" : $"Pick up a {what}?";
+        }
+    }
+
+    // What the pop-up says when the player says yes but can't take it
+    public string RefusalNote => kind == PickupKind.Equip ? "You already have that." : "Can't take that right now.";
+
+    bool FindEquip()
+    {
         if (equip == null)
         {
             equip = FindFirstObjectByType<EquipSystem>();
-            if (equip == null) return;
+            if (equip == null) return false;
 
             playerBody = equip.GetComponent<CharacterController>();
         }
+
+        return true;
+    }
+
+    // The player's body is within pickupRadius of this pickup
+    bool PlayerInReach()
+    {
+        if (!FindEquip()) return false;
 
         Bounds body = playerBody != null
             ? playerBody.bounds
@@ -152,11 +256,6 @@ public class Pickup : MonoBehaviour
             point -= view * Vector3.Dot(point - body.center, view);
         }
 
-        if (!body.Contains(point)) return;
-
-        if (!equip.Collect(kind, amount)) return;
-
-        collected = true;
-        Destroy(gameObject);
+        return body.Contains(point);
     }
 }

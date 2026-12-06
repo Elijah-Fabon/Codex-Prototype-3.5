@@ -144,7 +144,7 @@ public class Chest : MonoBehaviour, IInteractable
         if (equip == null) return;
 
         // The pickup first: if the rosary can't take it, the chest stays closed and nothing is given
-        if (givePickup && !equip.Collect(pickup, pickupAmount))
+        if (givePickup && !equip.Collect(pickup, pickupAmount, equipItem))
         {
             Debug.Log($"{name}: the player can't take the {pickup} right now.", this);
             return;

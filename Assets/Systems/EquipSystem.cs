@@ -142,7 +142,7 @@ public class EquipSystem : MonoBehaviour
     // One way in for every kind of pickup, used by world pickups and chests alike. Returns false if
     // the player can't take it right now (the pickup stays where it is, the chest stays closed).
     // amount is for beads (as many as fit; it counts if at least one did) and keys.
-    public bool Collect(PickupKind kind, int amount = 1)
+    public bool Collect(PickupKind kind, int amount = 1, EquipItem item = null)
     {
         amount = Mathf.Max(1, amount);
 
@@ -161,13 +161,22 @@ public class EquipSystem : MonoBehaviour
 
             case PickupKind.BigBead: return CollectBigBead();
             case PickupKind.Decade: return CollectDecade();
-
+            case PickupKind.Equip: return CollectItem(item);
             case PickupKind.Key:
                 keys += amount;
                 return true;
 
             default: return false;
         }
+    }
+
+    // An equip item. False if there isn't one, or the player already has it.
+    public bool CollectItem(EquipItem item)
+    {
+        if (item == null || owned.Contains(item)) return false;
+
+        Give(item);
+        return true;
     }
 
     // The rosary is whichever one is equipped, or else owned. One that is new to the player starts

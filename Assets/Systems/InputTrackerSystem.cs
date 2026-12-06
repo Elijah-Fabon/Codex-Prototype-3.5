@@ -32,13 +32,19 @@ public class InputTrackerSystem : MonoBehaviour
     public event Action RotateLeftPressed;
     public event Action<Vector2Int> DPadPressed; // (0,1) up, (0,-1) down, (-1,0) left, (1,0) right
     public event Action<CodeButton> CodeButtonPressed;
+    // Only displays (the glyph board) read this; codes and everything else use CodeButtonPressed.
+    public event Action<CodeButton> DisplayButtonPressed;
     public event Action<EquipSlot> EquipPressed;      // gameplay: use the item in this slot
     public event Action<EquipSlot> MenuEquipPressed;  // menu open: assign the highlighted item to this slot
     public event Action MenuPressed;
     public event Action<EquipSlot> MapEquipPressed;  // dungeon map open: equip buttons drive the map
+    // While a pickup pop-up is open it gets the d-pad, interact and menu buttons, and nothing else does
+    public event Action<Vector2Int> PopupDPadPressed;
+    public event Action PopupConfirmPressed; // the interact button
+    public event Action PopupCancelPressed;  // the menu button
 
     // Gameplay input is ignored during a mode switch / rotation and while the menu is open
-    static bool Blocked => PerspectiveShiftSystem.IsTransitioning || Door.IsTransitioning || EquipMenu.IsOpen;
+    static bool Blocked => PerspectiveShiftSystem.IsTransitioning || Door.IsTransitioning || EquipMenu.IsOpen || PickupPrompt.IsOpen;
 
     // Polled values (still available)
     public Vector2 Move => move.ReadValue<Vector2>();
@@ -119,6 +125,11 @@ public class InputTrackerSystem : MonoBehaviour
     // so it only checks for a transition, not Blocked.
     void OnMenu(InputAction.CallbackContext _)
     {
+        if (PickupPrompt.IsOpen)
+        {
+            PopupCancelPressed?.Invoke();
+            return;
+        }
         if (PerspectiveShiftSystem.IsTransitioning || Door.IsTransitioning || DungeonMapSystem.IsEditing) return;
         MenuPressed?.Invoke();
     }
@@ -128,8 +139,14 @@ public class InputTrackerSystem : MonoBehaviour
 
     void OnJumpDash(InputAction.CallbackContext _)
     {
+        if (PickupPrompt.IsOpen)
+        {
+            PopupConfirmPressed?.Invoke();
+            return;
+        }
         if (Blocked) return;
         CodeButtonPressed?.Invoke(CodeButton.Action);
+        DisplayButtonPressed?.Invoke(CodeButton.Action);
     }
 
     // Each handler checks Blocked once at the top. A rotate press itself starts the freeze,
@@ -137,15 +154,25 @@ public class InputTrackerSystem : MonoBehaviour
     void OnRotateRight(InputAction.CallbackContext _)
     {
         if (Blocked || DungeonMapSystem.IsEditing) return;
-        RotateRightPressed?.Invoke();
-        CodeButtonPressed?.Invoke(CodeButton.RotateRight);
+        // In top-down the rotate buttons do nothing but feed the display
+        if (current == mapSide)
+        {
+            RotateRightPressed?.Invoke();
+            CodeButtonPressed?.Invoke(CodeButton.RotateRight);
+        }
+        DisplayButtonPressed?.Invoke(CodeButton.RotateRight);
     }
 
     void OnRotateLeft(InputAction.CallbackContext _)
     {
         if (Blocked || DungeonMapSystem.IsEditing) return;
-        RotateLeftPressed?.Invoke();
-        CodeButtonPressed?.Invoke(CodeButton.RotateLeft);
+        // In top-down the rotate buttons do nothing but feed the display
+        if (current == mapSide)
+        {
+            RotateLeftPressed?.Invoke();
+            CodeButtonPressed?.Invoke(CodeButton.RotateLeft);
+        }
+        DisplayButtonPressed?.Invoke(CodeButton.RotateLeft);
     }
 
     void OnDPad(InputAction.CallbackContext ctx)
@@ -158,6 +185,12 @@ public class InputTrackerSystem : MonoBehaviour
             ? new Vector2Int(v.x > 0 ? 1 : -1, 0)
             : new Vector2Int(0, v.y > 0 ? 1 : -1);
 
+        if (PickupPrompt.IsOpen)
+        {
+            PopupDPadPressed?.Invoke(dir);
+            return;
+        }
+
         // Remember it here too, so a tap shorter than a frame is still caught by the grace window
         lastDPadDir = dir;
         lastDPadTime = Time.unscaledTime;
@@ -169,6 +202,7 @@ public class InputTrackerSystem : MonoBehaviour
                   : dir.y > 0 ? CodeButton.Up
                   : CodeButton.Down;
         CodeButtonPressed?.Invoke(button);
+        DisplayButtonPressed?.Invoke(button);
     }
 
     public void SetMode(bool sidescroller)
@@ -176,6 +210,12 @@ public class InputTrackerSystem : MonoBehaviour
         current?.Disable();
         current = sidescroller ? mapSide : mapTopDown;
         current.Enable();
+
+        // The rotate buttons are in the sidescroller map, which is off in top-down. Keep just those two on,
+        // so the display can read them in either mode (OnRotateRight/Left only pass them on to everything
+        // else in the sidescroller).
+        rotateRight.Enable();
+        rotateLeft.Enable();
 
         move = current.FindAction("Move", true);
         jumpDash = current.FindAction("Jump/Dash", true);
@@ -188,7 +228,7 @@ public class InputTrackerSystem : MonoBehaviour
     // With the menu open the slot buttons assign items; otherwise they use them
     void RaiseEquip(EquipSlot slot)
     {
-        if (PerspectiveShiftSystem.IsTransitioning || Door.IsTransitioning) return;
+        if (PerspectiveShiftSystem.IsTransitioning || Door.IsTransitioning || PickupPrompt.IsOpen) return;
 
         if (DungeonMapSystem.IsEditing) MapEquipPressed?.Invoke(slot);
         else if (EquipMenu.IsOpen) MenuEquipPressed?.Invoke(slot);

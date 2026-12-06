@@ -163,16 +163,22 @@ public class DungeonRoom : MonoBehaviour
 
     void SetDoorsActive(bool active)
     {
-        foreach (Door d in doors) d.SetTriggerActive(active);
+        foreach (Door d in doors)
+            if (d != null) d.SetTriggerActive(active);
     }
 
     // Platforms and interact zones stretch their colliders deep along the view axis in
     // sidescroller, so ones in other rooms could reach the player's plane. Off unless we're here.
     void SetHitboxesActive(bool active)
     {
-        foreach (PlatformSystem p in platforms) p.SetColliderActive(active);
-        foreach (InteractZone z in zones) z.SetColliderActive(active);
-        foreach (Switch s in switches) s.SetColliderActive(active);
+        // These lists were gathered once, in Awake. Anything destroyed since (a collected pickup has a zone)
+        // is still in them but reads as null, and touching it throws.
+        foreach (PlatformSystem p in platforms)
+            if (p != null) p.SetColliderActive(active);
+        foreach (InteractZone z in zones)
+            if (z != null) z.SetColliderActive(active);
+        foreach (Switch s in switches)
+            if (s != null) s.SetColliderActive(active);
     }
 
     // ---------------------------------------------------------------- culling

@@ -324,8 +324,11 @@ MonoBehaviour:
   knockbackForce: 10
   staggerTime: 0.3
   crossStaggerTime: 5
+  crossRange: 25
+  crossNeedsView: 1
+  crossViewMargin: 0.05
   hiding: 0
-  revealWhenHit: 1
+  revealWhenHit: 0
   wanderRadius: 3
   wanderSpeed: 1.5
   pauseTime: {x: 1, y: 3}

@@ -394,7 +394,13 @@ public class Door : MonoBehaviour
         player.Teleport(landing, player.transform.rotation);
         if (flipView) PerspectiveShiftSystem.FlipView();
 
-        if (destinationDoor.room != null) DungeonRoom.SetCurrent(destinationDoor.room);
+        if (destinationDoor.room != null)
+        {
+            // If switching rooms throws, the fade still has to come back: a black screen that never clears
+            // is worse than an error in the Console
+            try { DungeonRoom.SetCurrent(destinationDoor.room); }
+            catch (System.Exception e) { Debug.LogException(e, this); }
+        }
         yield return new WaitForSeconds(holdTime);
 
         yield return Fade(1f, 0f, fadeInTime);

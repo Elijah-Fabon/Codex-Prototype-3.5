@@ -27,6 +27,12 @@ public enum Firepower { None, Whip, Firecrackers, Firewall, Pillar }
 // While aiming, pressing another direction switches to that power.
 public class FirepowerSystem : MonoBehaviour
 {
+    // Walls, nodes and pillars go under their room, so they slide, turn and hide with it. But a room's own
+    // object is stretched (it's the floor: 25 x 1 x 25, the nave 50 x 1 x 100), and a turned child of a stretched
+    // parent is sheared, which put placed walls at the wrong angle and length (the preview isn't parented, so
+    // it was fine). They go under a holder instead, which cancels the stretch exactly.
+    readonly Dictionary<DungeonRoom, Transform> roomHolders = new Dictionary<DungeonRoom, Transform>();
+
     [Header("Firewall layout")]
     [SerializeField] float nodeUnit = 1.2f;                       // one square of the knight layout
     [SerializeField] Vector2 knightOffset = new Vector2(1f, 2f);  // (sideways, forward) in squares; the first two nodes sit at -/+ sideways
@@ -778,7 +784,7 @@ public class FirepowerSystem : MonoBehaviour
             FirewallWall wall = FirewallWall.Create(wallHeight, wallThickness, riseTime, wallMaterial, wallColor);
             wall.SetEnds(plan.wallFrom, plan.wallTo);
             wall.EnableDamage(barrierDamage, barrierHitCooldown);
-            if (room != null) wall.transform.SetParent(room.transform, true);
+            if (room != null) wall.transform.SetParent(HolderFor(room), true);
             wall.Rise();
             wall.SetLifetime(wallLifetime, wallLowerTime);
 
@@ -823,7 +829,7 @@ public class FirepowerSystem : MonoBehaviour
             wall.FaceToward(center);
             wall.EnableDamage(barrierDamage, barrierHitCooldown);
 
-            if (room != null) wall.transform.SetParent(room.transform, true);
+            if (room != null) wall.transform.SetParent(HolderFor(room), true);
             wall.Rise();
             wall.SetLifetime(wallLifetime, wallLowerTime);
 
@@ -931,11 +937,27 @@ public class FirepowerSystem : MonoBehaviour
     {
         GameObject visual = MakeNodeVisual("Firewall Node", nodeMaterial, nodeColor);
         visual.transform.position = position;
-        if (room != null) visual.transform.SetParent(room.transform, true);
+        if (room != null) visual.transform.SetParent(HolderFor(room), true);
 
         FirewallNode node = new FirewallNode { position = position, visual = visual, room = room };
         nodes.Add(node);
         return node;
+    }
+
+    Transform HolderFor(DungeonRoom room)
+    {
+        if (roomHolders.TryGetValue(room, out Transform holder) && holder != null) return holder;
+
+        holder = new GameObject("Firepower Holder").transform;
+        holder.SetParent(room.transform, false);
+
+        Vector3 stretch = room.transform.lossyScale;
+        holder.localScale = new Vector3(1f / Mathf.Max(0.0001f, stretch.x),
+                                        1f / Mathf.Max(0.0001f, stretch.y),
+                                        1f / Mathf.Max(0.0001f, stretch.z));
+
+        roomHolders[room] = holder;
+        return holder;
     }
 
     bool HasNodes(DungeonRoom room)
@@ -1068,7 +1090,7 @@ public class FirepowerSystem : MonoBehaviour
 
         if (room != null)
         {
-            column.transform.SetParent(room.transform, true);
+            column.transform.SetParent(HolderFor(room), true);
             room.RefreshVisibility();
         }
 
@@ -1305,7 +1327,7 @@ public class FirepowerSystem : MonoBehaviour
         DungeonRoom room = DungeonRoom.Current;
         if (room != null)
         {
-            column.transform.SetParent(room.transform, true);
+            column.transform.SetParent(HolderFor(room), true);
             room.RefreshVisibility();
         }
 
