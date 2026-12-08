@@ -53,17 +53,17 @@ Material:
     m_Floats:
     - _Highlight_Cutoff: 0.5
     - _Highlight_Smoothness: 0.5
-    - _Metallic: 0.5
+    - _Metallic: 0.8
     - _QueueControl: 0
     - _QueueOffset: 0
     - _Rim_Power: 1
-    - _Smoothness: 0.5
+    - _Smoothness: 0.7
     - _Specular_Cutoff: 0.5
-    - _Specular_Smoothness: 1
+    - _Specular_Smoothness: 0.7
     m_Colors:
     - _Base_Metal_Colour: {r: 1, g: 0.8114846, b: 0, a: 1}
-    - _Highlight_Colour: {r: 0.97735846, g: 0.7438784, b: 0, a: 1}
+    - _Highlight_Colour: {r: 0.9924528, g: 0.8775352, b: 0.50746167, a: 1}
     - _Rim_Colour: {r: 1, g: 0.75934887, b: 0, a: 1}
-    - _Specular_Colour: {r: 0.98490566, g: 0.6480395, b: 0, a: 1}
+    - _Specular_Colour: {r: 0.78113204, g: 0.5230878, b: 0.028002737, a: 1}
   m_BuildTextureStacks: []
   m_AllowLocking: 1
